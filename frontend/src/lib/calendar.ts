@@ -1,5 +1,7 @@
 import { Platform } from "react-native";
-import * as Calendar from "expo-calendar";
+import { requireOptionalNativeModule } from "expo";
+// The legacy function API is bundled in Expo Go; the class-based API from the package root is not and throws there.
+import * as Calendar from "expo-calendar/legacy";
 import { tripToCalendarEvents, type CalendarEventDraft, type CalendarTrip } from "@/domain/logic/calendarEvents";
 import { plural } from "@/domain/lib/format";
 import { loadJSON, saveJSONStrict } from "@/lib/storage";
@@ -23,6 +25,9 @@ const CALENDAR_COLOR = "#2E7D5B";
 export const calendarNamespace = (mode: string, userId: string | null | undefined) =>
   mode === "account" && userId ? userId : "guest";
 
+/** False on web and in any build without the native calendar module, so the UI can hide calendar export. */
+export const calendarSupported = Platform.OS !== "web" && requireOptionalNativeModule("ExpoCalendar") != null;
+
 const indexKey = (namespace: string) => `wayfare:calendar:${namespace}`;
 
 async function loadIndex(namespace: string): Promise<CalendarIndex> {
@@ -37,12 +42,12 @@ function toPermission(r: Calendar.PermissionResponse): CalendarPermission {
 }
 
 export async function getCalendarPermission(): Promise<CalendarPermission> {
-  return toPermission(await Calendar.getCalendarPermissions());
+  return toPermission(await Calendar.getCalendarPermissionsAsync());
 }
 
 /** Shows the system prompt when it still can. */
 export async function requestCalendarPermission(): Promise<CalendarPermission> {
-  return toPermission(await Calendar.requestCalendarPermissions());
+  return toPermission(await Calendar.requestCalendarPermissionsAsync());
 }
 
 export interface CalendarProblem { title: string; body: string; settings: boolean }
@@ -55,9 +60,11 @@ export function calendarProblem(permission: CalendarPermission): CalendarProblem
     : { title: "Calendar access needed", body: "Wayfare needs access to add this trip's activities to your calendar.", settings: false };
 }
 
-export function describeSync(r: SyncResult): string {
-  if (!r.added && !r.updated && !r.removed) return "Your calendar is already up to date";
-  if (!r.updated && !r.removed && !r.unchanged) return `Added ${plural(r.added, "event")} to your calendar`;
+/** Android names the on-device calendar, since Google Calendar does not show it. */
+export function describeSync(r: SyncResult, os: string = Platform.OS): string {
+  const target = os === "android" ? "the Wayfare calendar on this phone" : "your calendar";
+  if (!r.added && !r.updated && !r.removed) return os === "android" ? "The Wayfare calendar on this phone is already up to date" : "Your calendar is already up to date";
+  if (!r.updated && !r.removed && !r.unchanged) return `Added ${plural(r.added, "event")} to ${target}`;
   const parts = [r.added && `${r.added} added`, r.updated && `${r.updated} updated`, r.removed && `${r.removed} removed`].filter(Boolean);
   return `Calendar updated: ${parts.join(", ")}`;
 }
@@ -75,35 +82,30 @@ function serialized<T>(task: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** Missing items reject on iOS and resolve to nothing on Android; both mean "gone". */
-async function findEvent(eventId: string): Promise<Calendar.ExpoCalendarEvent | null> {
+/** A missing event may reject or resolve to nothing depending on the platform; both mean "gone". */
+async function findEvent(eventId: string): Promise<Calendar.Event | null> {
   try {
-    return (await Calendar.ExpoCalendarEvent.get(eventId)) ?? null;
+    return (await Calendar.getEventAsync(eventId)) ?? null;
   } catch {
     return null;
   }
 }
 
-async function openCalendar(index: CalendarIndex): Promise<Calendar.ExpoCalendar> {
-  if (index.calendarId) {
-    try {
-      const saved = await Calendar.ExpoCalendar.get(index.calendarId);
-      if (saved) return saved;
-    } catch {
-      // The user deleted it; fall through and find or create another.
-    }
-  }
-  const calendars = await Calendar.getCalendars(Calendar.EntityTypes.EVENT);
+/** Returns the id of the Wayfare calendar, creating it if the user deleted it or it never existed. */
+async function openCalendar(index: CalendarIndex): Promise<string> {
+  const calendars = await Calendar.getCalendarsAsync(Calendar.EntityTypes.EVENT);
+  const saved = index.calendarId ? calendars.find((c) => c.id === index.calendarId) : undefined;
+  if (saved) return saved.id;
   const existing = calendars.find((c) => c.title === CALENDAR_TITLE && c.allowsModifications);
-  if (existing) return existing;
+  if (existing) return existing.id;
 
   if (Platform.OS === "ios") {
     // iOS calendars belong to a source (iCloud, "On My iPhone"); reuse the default calendar's.
-    const source = Calendar.getDefaultCalendarSync().source;
-    return Calendar.createCalendar({ title: CALENDAR_TITLE, color: CALENDAR_COLOR, entityType: Calendar.EntityTypes.EVENT, sourceId: source.id, source });
+    const source = (await Calendar.getDefaultCalendarAsync()).source;
+    return Calendar.createCalendarAsync({ title: CALENDAR_TITLE, color: CALENDAR_COLOR, entityType: Calendar.EntityTypes.EVENT, sourceId: source.id, source });
   }
-  // Android: a local calendar needs no signed-in account.
-  return Calendar.createCalendar({
+  // Android: a local calendar needs no signed-in account. Google Calendar does not list it (see CalendarSheet).
+  return Calendar.createCalendarAsync({
     title: CALENDAR_TITLE,
     name: CALENDAR_TITLE,
     color: CALENDAR_COLOR,
@@ -124,8 +126,8 @@ export function syncTripToCalendar(trip: CalendarTrip, namespace: string): Promi
   return serialized(async () => {
     await requireAccess();
     const index = await loadIndex(namespace);
-    const calendar = await openCalendar(index);
-    index.calendarId = calendar.id;
+    const calendarId = await openCalendar(index);
+    index.calendarId = calendarId;
 
     const current = { ...index.trips[trip.id] };
     const drafts = tripToCalendarEvents(trip);
@@ -136,25 +138,24 @@ export function syncTripToCalendar(trip: CalendarTrip, namespace: string): Promi
       for (const draft of drafts) {
         const previous = current[draft.key];
         const existing = previous ? await findEvent(previous.eventId) : null;
-        if (existing && existing.calendarId === calendar.id) {
+        if (existing && existing.calendarId === calendarId) {
           if (previous.fingerprint === draft.fingerprint) {
             result.unchanged++;
           } else {
-            await existing.update(eventDetails(draft));
+            await Calendar.updateEventAsync(previous.eventId, eventDetails(draft));
             current[draft.key] = { eventId: previous.eventId, fingerprint: draft.fingerprint };
             result.updated++;
           }
           continue;
         }
-        const created = await calendar.createEvent(eventDetails(draft));
-        current[draft.key] = { eventId: created.id, fingerprint: draft.fingerprint };
+        const eventId = await Calendar.createEventAsync(calendarId, eventDetails(draft));
+        current[draft.key] = { eventId, fingerprint: draft.fingerprint };
         result.added++;
       }
       for (const key of Object.keys(current)) {
         if (keep.has(key)) continue;
-        const stale = await findEvent(current[key].eventId);
-        if (stale) {
-          await stale.delete();
+        if (await findEvent(current[key].eventId)) {
+          await Calendar.deleteEventAsync(current[key].eventId);
           result.removed++;
         }
         delete current[key];
@@ -179,9 +180,8 @@ export function removeTripFromCalendar(tripId: string, namespace: string): Promi
     let removed = 0;
     try {
       for (const [key, { eventId }] of Object.entries(exported)) {
-        const event = await findEvent(eventId);
-        if (event) {
-          await event.delete();
+        if (await findEvent(eventId)) {
+          await Calendar.deleteEventAsync(eventId);
           removed++;
         }
         delete remaining[key];

@@ -1,11 +1,11 @@
 import { useCallback, useState } from "react";
-import { Linking, Platform } from "react-native";
+import { Linking } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthSession } from "@/auth/session";
 import { classifyTrip } from "@/domain/logic/tripHistory";
 import type { Trip } from "@/domain/types";
 import {
-  calendarNamespace, calendarProblem, calendarStatus, removeTripFromCalendar, requestCalendarPermission, syncTripToCalendar,
+  calendarNamespace, calendarProblem, calendarSupported, calendarStatus, removeTripFromCalendar, requestCalendarPermission, syncTripToCalendar,
   type CalendarProblem, type CalendarStatus, type SyncResult,
 } from "@/lib/calendar";
 
@@ -17,8 +17,8 @@ export function useCalendarExport(trip: Trip | undefined, today: string) {
   const { mode, userId } = useAuthSession();
   const namespace = calendarNamespace(mode, userId);
   const queryClient = useQueryClient();
-  // The native calendar module does not exist on web.
-  const supported = Platform.OS !== "web";
+  // Hidden on web and in builds without the native calendar module.
+  const supported = calendarSupported;
   const canExport = supported && !!trip && classifyTrip(trip, today) !== "past";
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<CalendarProblem | null>(null);

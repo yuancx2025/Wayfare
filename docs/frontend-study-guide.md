@@ -380,7 +380,7 @@ sequenceDiagram
   User->>Screen: Trip options → Add to calendar
   Screen->>Screen: close menu, then open CalendarSheet
   User->>Hook: Add 26 events
-  Hook->>OS: requestCalendarPermissions()
+  Hook->>OS: requestCalendarPermissionsAsync()
   OS-->>Hook: granted / denied / blocked
   Hook->>Sync: syncTripToCalendar(trip, namespace)
   Sync->>Sync: tripToCalendarEvents(trip) → drafts
@@ -393,6 +393,7 @@ sequenceDiagram
 
 - **Pure logic versus native calls.** `calendarEvents.ts` has no React or native imports, so its tests run instantly in Jest. Only `calendar.ts` imports `expo-calendar`; its tests replace that module with an in-memory fake calendar.
 - **The index is what prevents duplicates.** `syncTripToCalendar` saves which calendar event belongs to which activity (`wayfare:calendar:<guest or userId>` in AsyncStorage). A repeat export updates changed events, recreates ones the user deleted, and deletes events for removed activities. A *fingerprint* per event lets unchanged events be skipped.
+- **Expo Go includes the legacy calendar API.** `calendar.ts` checks for the native module before showing calendar actions and loads `expo-calendar/legacy` when an action needs it.
 - **Native modules need a rebuild.** Adding `expo-calendar` and its config plugin changes the native app, so the dev client must be rebuilt (`npx expo prebuild --clean`, then `npx expo run:ios` / `run:android`). JS edits to these files only need Fast Refresh.
 - **Permissions have three outcomes.** `denied` can still ask again (Android's second chance); `blocked` can only be fixed in Settings (`Linking.openSettings()`). `calendarProblem` turns each into the message the sheet shows, the same pattern as Nearby's location messages.
 - **One modal at a time on iOS.** iOS fails silently when a modal is presented while another is dismissing, so menu actions that open a sheet or `Alert` wait for the menu's `onDismiss` on iOS. Android does not call `onDismiss` and runs them immediately.

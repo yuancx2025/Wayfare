@@ -48,7 +48,7 @@ Non-goals for this branch:
 - Confirm against the installed version's documentation whether SDK 57 exposes a newer calendar API alongside the
   classic functions (`getCalendarPermissionsAsync`, `requestCalendarPermissionsAsync`, `getCalendarsAsync`,
   `createCalendarAsync`, `createEventAsync`, `updateEventAsync`, `deleteEventAsync`). Use one API consistently.
-- Show calendar actions in a rebuilt iOS or Android app. Expo Go and web hide those actions.
+- Show calendar actions on iOS and Android when the legacy native module is available, including in Expo Go for SDK 57.
 
 ### 3.2 A dedicated "Wayfare" calendar
 
@@ -195,7 +195,9 @@ On both the iOS Simulator and the Android emulator:
 
 ## 6. Demonstration script
 
-Run it on the iOS Simulator, where Apple Calendar shows the "Wayfare" calendar (see section 8 for Android).
+Run it on iOS (Simulator or device, in Expo Go or a development build), where Apple Calendar shows the "Wayfare"
+calendar. On Android, open the events in a calendar app that shows on-device calendars; Google Calendar does not
+(see section 8).
 
 1. Open an upcoming trip, choose **Trip options → Add to calendar**, and allow access.
 2. Switch to the Calendar app and show the trip's days filled with Wayfare events.
@@ -206,10 +208,11 @@ Run it on the iOS Simulator, where Apple Calendar shows the "Wayfare" calendar (
 
 | Risk | Mitigation |
 | --- | --- |
-| The Android emulator image has no calendar app that shows local calendars | **Confirmed.** Writes succeed, but Google Calendar hides local calendars; see section 8 |
+| The Android emulator image has no calendar app that shows local calendars | **Confirmed.** Writes succeed, but Google Calendar hides local calendars; the app says so on Android (section 8) |
+| The class-based `expo-calendar` API is not in Expo Go | **Resolved.** `calendar.ts` uses `expo-calendar/legacy`, which Expo Go includes (section 8) |
 | Device time zone differs from the destination | Documented limitation; `timeZone` follow-up in section 3.4 |
 | Conflicts in `app.config.ts` and `package.json` with other branches | Small additive edits; rebase on `main` before opening the PR |
-| Native module needs a rebuilt dev client | Note the rebuild in the PR so reviewers run `ios:dev`/`android:dev` |
+| Older development builds may lack the native module | Use SDK 57 Expo Go or rebuild the development client with `ios:dev`/`android:dev` |
 | Shared domain types change in the collections branch | This plan only reads `Trip`, `Day`, and `Activity` and adds no fields |
 
 ## 8. Implementation notes
@@ -217,20 +220,23 @@ Run it on the iOS Simulator, where Apple Calendar shows the "Wayfare" calendar (
 What changed from the plan, and what building it showed:
 
 - **Event location** is `name, area, destination` (for example `Senso-ji, Asakusa, Tokyo`), so Maps resolves it.
-- **SDK 57 calendar API.** `expo-calendar` now exports an object-oriented API from its root (`createCalendar`,
-  `calendar.createEvent`, `event.update`, `event.delete`); the function-style API moved to `expo-calendar/legacy`.
-  A missing event or calendar rejects on iOS and resolves to nothing on Android, so `findEvent` treats both as gone.
+- **SDK 57 calendar API and Expo Go.** `calendar.ts` uses the function-style API from `expo-calendar/legacy`, which
+  ships with SDK 57 Expo Go and is available in development builds that include `expo-calendar`. The app checks for
+  the native module before offering export and loads it when a calendar action needs it. A missing calendar event
+  can reject or resolve without a value, so `findEvent` handles both cases.
 - **Export status** is loaded with React Query (`useCalendarExport`), keyed by identity and itinerary. An adjustment
   triggers a fresh comparison, and opening the trip menu refetches the status.
 - **Every destructive action asks first:** deleting a trip, and *Remove from calendar*.
 - **Dialogs after the menu.** iOS cannot present a modal while another is still dismissing and fails silently, so
   menu actions that open a sheet or an `Alert` wait for the menu's `onDismiss` on iOS (Android does not fire it and
   runs them immediately). `BottomSheet` in `src/components/ui.tsx` gained an optional `onDismiss` prop for this.
-- **Android display.** On the Pixel emulator (Google Play image) the local "Wayfare" calendar and its events are
-  written correctly, but Google Calendar only lists Google-account calendars, so the events are not visible there.
-  **Decision (November 11, 2026):** keep the local calendar and treat this as a known limitation; the calendar is
-  demonstrated on iOS. Follow-up after the course: on Android, write into a writable account calendar (or let the user
-  pick one), which Google Calendar does display.
+- **Android display.** On Android the events go to a local "Wayfare" calendar on the phone, which needs no signed-in
+  account. Google Calendar only lists Google-account calendars, so the events are not visible there; a calendar app
+  that shows on-device calendars displays them (verified on the Android emulator, November 2026).
+  **Decision (November 26, 2026):** keep the local calendar and state the limitation in the app instead of implying
+  the events are in Google Calendar: on Android, *Add to calendar* explains that Google Calendar does not show
+  on-device calendars, and the result message names "the Wayfare calendar on this phone". Follow-up: write into a
+  writable account calendar (or let the user pick one), which Google Calendar does display.
 - **Build fixes needed to run on Xcode 27** (commit `b95e0b9`): `["@clerk/expo", { appleSignIn: false }]`, because
   the Sign in with Apple entitlement forces code signing even for Simulator builds, and
   `frontend/plugins/withSceneLifecycle.js`, because iOS 27 refuses to launch apps without the UIScene life cycle.

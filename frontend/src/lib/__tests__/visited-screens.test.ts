@@ -18,8 +18,18 @@ jest.mock("react-native/Libraries/Components/Pressable/Pressable", () => {
 jest.mock("@/state/store", () => ({ useStore: () => mockStore, useTrip: () => ({ trip: mockTrip }) }));
 jest.mock("@/lib/api", () => ({ useApi: () => ({ imageUrl: (src: string) => src }) }));
 jest.mock("@/auth/session", () => ({ useAuthSession: () => ({ mode: "guest", userId: null }) }));
-jest.mock("expo", () => ({ ...jest.requireActual<typeof import("expo")>("expo"), isRunningInExpoGo: () => mockExpoGo }));
-jest.mock("expo-calendar", () => ({}));
+jest.mock("expo", () => {
+  const expo = jest.requireActual<typeof import("expo")>("expo");
+  return {
+    ...expo,
+    isRunningInExpoGo: () => true,
+    requireOptionalNativeModule: (name: string) =>
+      name === "ExpoCalendar" ? (mockNativeCalendarAvailable ? {} : null) : expo.requireOptionalNativeModule(name),
+  };
+});
+jest.mock("expo-calendar/legacy", () => {
+  throw new Error("Opening Trip options should not load the native calendar library");
+});
 jest.mock("@/lib/calendar", () => ({
   ...jest.requireActual<typeof import("@/lib/calendar")>("@/lib/calendar"),
   calendarStatus: jest.fn(),
@@ -49,7 +59,7 @@ jest.mock("@/lib/tripReminders", () => ({ cancelTripReminder: jest.fn() }));
 const trip = sampleTrip();
 const mockRouter = { dismissAll: jest.fn() };
 let mockTrip = trip;
-let mockExpoGo = false;
+let mockNativeCalendarAvailable = true;
 let mockStore: Pick<ReturnType<typeof useStore>, "tripMetadataPending" | "setTripVisited" | "showToast" | "deleteTrip">;
 let queryClient: QueryClient;
 let screen: ReactTestRenderer | undefined;
@@ -71,7 +81,7 @@ async function mount(visited = false) {
 beforeEach(() => {
   jest.clearAllMocks();
   jest.replaceProperty(Platform, "OS", "ios");
-  mockExpoGo = false;
+  mockNativeCalendarAvailable = true;
   mockStore = {
     tripMetadataPending: {},
     setTripVisited: jest.fn<ReturnType<typeof useStore>["setTripVisited"]>().mockResolvedValue(undefined),
@@ -127,6 +137,12 @@ test("repeated presses wait for confirmed persistence before closing", async () 
   expect(menuOpen()).toBe(false);
 });
 
+test("Expo Go offers visited status, calendar export and delete together when the calendar is available", async () => {
+  await mount();
+  const rows = menu().findAllByType(Text).map((node) => node.props.children);
+  expect(rows).toEqual(expect.arrayContaining(["Mark as visited", "View map", "Add to calendar", "Delete trip"]));
+});
+
 test("visited is displayed separately without changing the trip's date classification", async () => {
   const summary = { ...summarize(trip), startDate: "2099-01-01", endDate: "2099-01-03", visited: true };
   expect(classifyTrip(summary, "2026-11-03")).toBe("upcoming");
@@ -145,8 +161,8 @@ test("the iOS trip menu shows both features and waits for dismissal before openi
   expect(sheet("Add to calendar").props.open).toBe(true);
 });
 
-test("Expo Go keeps the trip menu available without querying calendar status", async () => {
-  mockExpoGo = true;
+test("without the native calendar module the other trip actions stay available", async () => {
+  mockNativeCalendarAvailable = false;
   await mount();
   expect(action()).toBeDefined();
   expect(menuAction("Delete trip")?.props.disabled).toBe(false);

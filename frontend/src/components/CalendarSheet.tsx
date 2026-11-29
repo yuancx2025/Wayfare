@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import { fmtRange, plural } from "@/domain/lib/format";
 import { tripToCalendarEvents } from "@/domain/logic/calendarEvents";
 import type { Trip } from "@/domain/types";
@@ -61,6 +61,14 @@ export function CalendarSheet({ open, onClose, trip, calendar, onToast }: {
             <Icon name="clock" size={16} color={colors.muted} />
             <Text style={styles.noteText}>Times use this phone&apos;s time zone.</Text>
           </View>
+          {Platform.OS === "android" ? (
+            <View style={styles.note}>
+              <Icon name="alert" size={16} color={colors.muted} />
+              <Text style={styles.noteText}>
+                Google Calendar doesn&apos;t show calendars stored only on this phone. To see these events, use a calendar app that shows on-device calendars.
+              </Text>
+            </View>
+          ) : null}
         </View>
       )}
     </BottomSheet>
@@ -71,6 +79,6 @@ const styles = StyleSheet.create({
   content: { gap: space[3] },
   body: { fontFamily: font.body, fontSize: 15, lineHeight: 22, color: colors.ink },
   note: { flexDirection: "row", alignItems: "center", gap: space[2] },
-  noteText: { fontFamily: font.body, fontSize: 13, color: colors.muted },
+  noteText: { flex: 1, fontFamily: font.body, fontSize: 13, lineHeight: 18, color: colors.muted },
   actions: { gap: space[2] },
 });

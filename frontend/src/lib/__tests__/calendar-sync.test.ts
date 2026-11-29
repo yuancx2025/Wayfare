@@ -1,75 +1,64 @@
 import { beforeEach, describe, expect, jest, test } from "@jest/globals";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as Calendar from "expo-calendar";
+import * as Calendar from "expo-calendar/legacy";
 import type { CalendarActivity, CalendarTrip } from "@/domain/logic/calendarEvents";
 import {
   calendarNamespace, calendarProblem, calendarStatus, describeSync, removeTripFromCalendar, syncTripToCalendar,
 } from "@/lib/calendar";
 
+jest.mock("expo", () => {
+  const expo = jest.requireActual<typeof import("expo")>("expo");
+  return {
+    ...expo,
+    requireOptionalNativeModule: (name: string) => name === "ExpoCalendar" ? {} : expo.requireOptionalNativeModule(name),
+  };
+});
+
 // An in-memory stand-in for the device calendar, so tests can inspect what ended up "in the Calendar app".
-jest.mock("expo-calendar", () => {
+jest.mock("expo-calendar/legacy", () => {
   const store = {
-    calendars: new Map<string, unknown>(),
+    calendars: new Map<string, { id: string; title: string; allowsModifications: boolean }>(),
     events: new Map<string, { id: string; calendarId: string; details: Record<string, unknown> }>(),
     nextId: 1,
     createsBeforeFailure: Infinity,
     granted: true,
   };
-  class ExpoCalendarEvent {
-    id: string;
-    calendarId: string;
-    details: Record<string, unknown>;
-    constructor(id: string, calendarId: string, details: Record<string, unknown>) {
-      this.id = id;
-      this.calendarId = calendarId;
-      this.details = details;
-    }
-    async update(details: Record<string, unknown>) { Object.assign(this.details, details); }
-    async delete() { store.events.delete(this.id); }
-    static async get(id: string) {
-      const event = store.events.get(id);
-      if (!event) throw new Error(`Event ${id} not found`);
-      return event;
-    }
-  }
-  class ExpoCalendar {
-    id: string;
-    title: string;
-    allowsModifications = true;
-    constructor(id: string, title: string) {
-      this.id = id;
-      this.title = title;
-    }
-    async createEvent(details: Record<string, unknown>) {
-      if (store.createsBeforeFailure-- <= 0) throw new Error("Calendar write failed");
-      const event = new ExpoCalendarEvent(String(store.nextId++), this.id, { ...details });
-      store.events.set(event.id, event);
-      return event;
-    }
-    static async get(id: string) {
-      const calendar = store.calendars.get(id);
-      if (!calendar) throw new Error(`Calendar ${id} not found`);
-      return calendar;
-    }
-  }
   const permission = async () =>
     store.granted ? { granted: true, status: "granted", canAskAgain: true } : { granted: false, status: "denied", canAskAgain: false };
   return {
     __store: store,
-    ExpoCalendar,
-    ExpoCalendarEvent,
     EntityTypes: { EVENT: "event" },
     CalendarAccessLevel: { OWNER: "owner" },
     SourceType: { LOCAL: "local" },
-    getCalendarPermissions: permission,
-    requestCalendarPermissions: permission,
-    getCalendars: async () => [...store.calendars.values()],
-    getDefaultCalendarSync: () => ({ source: { id: "local", name: "Default", type: "local" } }),
-    createCalendar: async (details: { title: string }) => {
-      const calendar = new ExpoCalendar(String(store.nextId++), details.title);
-      store.calendars.set(calendar.id, calendar);
-      return calendar;
+    getCalendarPermissionsAsync: permission,
+    requestCalendarPermissionsAsync: permission,
+    getCalendarsAsync: async () => [...store.calendars.values()],
+    getDefaultCalendarAsync: async () => ({ source: { id: "local", name: "Default", type: "local" } }),
+    createCalendarAsync: async (details: { title: string }) => {
+      const id = String(store.nextId++);
+      store.calendars.set(id, { id, title: details.title, allowsModifications: true });
+      return id;
     },
+    // Like iOS, a missing event rejects.
+    getEventAsync: async (id: string) => {
+      const event = store.events.get(id);
+      if (!event) throw new Error(`Event ${id} not found`);
+      return { id, calendarId: event.calendarId, ...event.details };
+    },
+    createEventAsync: async (calendarId: string, details: Record<string, unknown>) => {
+      if (store.createsBeforeFailure-- <= 0) throw new Error("Calendar write failed");
+      if (!store.calendars.has(calendarId)) throw new Error(`Calendar ${calendarId} not found`);
+      const id = String(store.nextId++);
+      store.events.set(id, { id, calendarId, details: { ...details } });
+      return id;
+    },
+    updateEventAsync: async (id: string, details: Record<string, unknown>) => {
+      const event = store.events.get(id);
+      if (!event) throw new Error(`Event ${id} not found`);
+      Object.assign(event.details, details);
+      return id;
+    },
+    deleteEventAsync: async (id: string) => { store.events.delete(id); },
   };
 });
 
@@ -200,17 +189,22 @@ describe("messages", () => {
   const result = (added: number, updated: number, removed: number, unchanged: number) => ({ added, updated, removed, unchanged });
 
   test("a first export says how many events were added", () => {
-    expect(describeSync(result(25, 0, 0, 0))).toBe("Added 25 events to your calendar");
-    expect(describeSync(result(1, 0, 0, 0))).toBe("Added 1 event to your calendar");
+    expect(describeSync(result(25, 0, 0, 0), "ios")).toBe("Added 25 events to your calendar");
+    expect(describeSync(result(1, 0, 0, 0), "ios")).toBe("Added 1 event to your calendar");
   });
 
   test("an update lists only what changed", () => {
-    expect(describeSync(result(1, 2, 0, 20))).toBe("Calendar updated: 1 added, 2 updated");
-    expect(describeSync(result(0, 0, 3, 20))).toBe("Calendar updated: 3 removed");
+    expect(describeSync(result(1, 2, 0, 20), "ios")).toBe("Calendar updated: 1 added, 2 updated");
+    expect(describeSync(result(0, 0, 3, 20), "ios")).toBe("Calendar updated: 3 removed");
   });
 
   test("an export with no changes says the calendar is up to date", () => {
-    expect(describeSync(result(0, 0, 0, 25))).toBe("Your calendar is already up to date");
+    expect(describeSync(result(0, 0, 0, 25), "ios")).toBe("Your calendar is already up to date");
+  });
+
+  test("on Android the message names the on-device calendar, which Google Calendar does not show", () => {
+    expect(describeSync(result(3, 0, 0, 0), "android")).toBe("Added 3 events to the Wayfare calendar on this phone");
+    expect(describeSync(result(0, 0, 0, 3), "android")).toBe("The Wayfare calendar on this phone is already up to date");
   });
 
   test("only a blocked permission sends the user to Settings", () => {

@@ -21,9 +21,14 @@ const COPY: Record<CodePurpose, { section: string; title: string; intro: (email:
     title: "Check your inbox.",
     intro: (email) => `We sent a password reset code to ${email}.`,
   },
+  signin: {
+    section: "Verify your sign-in",
+    title: "Check your inbox.",
+    intro: () => "Enter the 6-digit code sent to your account email to finish signing in.",
+  },
 };
 
-const isPurpose = (value: unknown): value is CodePurpose => value === "signup" || value === "reset";
+const isPurpose = (value: unknown): value is CodePurpose => value === "signup" || value === "reset" || value === "signin";
 
 export default function VerifyScreen() {
   const router = useRouter();

@@ -40,6 +40,10 @@ export default function SignInScreen() {
 
       const step = await continueSignIn(signIn);
       if (step.kind === "error") return setError(step.error);
+      if (step.kind === "email-code") {
+        setPassword("");
+        router.push({ pathname: "/verify", params: { purpose: "signin" } });
+      }
       // "signed-in": the route guards move the user into the app.
     } finally {
       setBusy(false);

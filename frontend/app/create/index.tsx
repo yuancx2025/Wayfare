@@ -58,6 +58,8 @@ export default function CreateTrip() {
   const endDate = watch("endDate");
   const travelers = watch("travelers");
   const length = startDate && endDate && !errors.endDate ? daysBetween(startDate, endDate) + 1 : 0;
+  const [openDate, setOpenDate] = useState<"startDate" | "endDate" | null>(null);
+  const toggleDate = (field: "startDate" | "endDate") => setOpenDate((current) => (current === field ? null : field));
 
   // One Places autocomplete session per destination pick keeps Google billing to a single session.
   const session = useRef(randomUUID());
@@ -146,7 +148,7 @@ export default function CreateTrip() {
               control={control}
               name="startDate"
               render={({ field: { value, onChange } }) => (
-                <DateField label="Start date" value={value} minimum={parseISO(todayISO())} error={errors.startDate?.message} onChange={onChange} />
+                <DateField label="Start date" value={value} minimum={parseISO(todayISO())} error={errors.startDate?.message} onChange={onChange} onPress={() => toggleDate("startDate")} />
               )}
             />
           </View>
@@ -155,11 +157,20 @@ export default function CreateTrip() {
               control={control}
               name="endDate"
               render={({ field: { value, onChange } }) => (
-                <DateField label="End date" value={value} minimum={parseISO(startDate || todayISO())} error={errors.endDate?.message} onChange={onChange} />
+                <DateField label="End date" value={value} minimum={parseISO(startDate || todayISO())} error={errors.endDate?.message} onChange={onChange} onPress={() => toggleDate("endDate")} />
               )}
             />
           </View>
         </View>
+        {Platform.OS === "ios" && openDate ? (
+          <IosDateSpinner
+            label={openDate === "startDate" ? "Start date" : "End date"}
+            value={openDate === "startDate" ? startDate : endDate}
+            minimum={parseISO(openDate === "endDate" && startDate ? startDate : todayISO())}
+            onChange={(iso) => setValue(openDate, iso)}
+            onClose={() => setOpenDate(null)}
+          />
+        ) : null}
         {length > 0 ? <Text style={styles.helper}>{plural(length, "day")} · {plural(length - 1, "night")}</Text> : null}
         <View style={styles.fieldBox}>
           <View style={styles.fieldIcon}><Icon name="users" color={colors.forest} /></View>
@@ -185,7 +196,7 @@ export default function CreateTrip() {
   );
 }
 
-function DateField({ label, value, minimum, error, onChange }: { label: string; value: string; minimum: Date; error?: string; onChange: (iso: string) => void }) {
+function DateField({ label, value, minimum, error, onChange, onPress }: { label: string; value: string; minimum: Date; error?: string; onChange: (iso: string) => void; onPress?: () => void }) {
   const [open, setOpen] = useState(false);
   const current = value ? parseISO(value) : minimum;
   const commit = (_event: DateTimePickerChangeEvent, date: Date) => {
@@ -209,22 +220,33 @@ function DateField({ label, value, minimum, error, onChange }: { label: string; 
   }
   return (
     <View>
-      <Pressable onPress={() => setOpen(true)} accessibilityRole="button">
+      <Pressable onPress={() => (Platform.OS === "ios" ? onPress?.() : setOpen(true))} accessibilityRole="button">
         <FormField icon="calendar" label={label} error={error}>
           <Text style={styles.fieldValue}>{value ? fmtShort(value) : "Select"}</Text>
         </FormField>
       </Pressable>
       {open && Platform.OS === "android" ? <DateTimePicker value={current} mode="date" minimumDate={minimum} onValueChange={commit} onDismiss={() => setOpen(false)} /> : null}
-      {Platform.OS === "ios" ? (
-        <View>
-          {open ? (
-            <View style={styles.iosPicker}>
-              <DateTimePicker value={current} mode="date" display="spinner" minimumDate={minimum} onValueChange={commit} onDismiss={() => setOpen(false)} />
-              <Button onPress={() => { onChange(toISO(current)); setOpen(false); }}>Done</Button>
-            </View>
-          ) : null}
-        </View>
-      ) : null}
+    </View>
+  );
+}
+
+function IosDateSpinner({ label, value, minimum, onChange, onClose }: { label: string; value: string; minimum: Date; onChange: (iso: string) => void; onClose: () => void }) {
+  const selected = !value || parseISO(value) < minimum ? minimum : parseISO(value);
+  return (
+    <View style={styles.iosPicker}>
+      <Text style={[styles.fieldLabel, styles.iosPickerInset]}>{label}</Text>
+      <DateTimePicker
+        value={selected}
+        mode="date"
+        display="spinner"
+        minimumDate={minimum}
+        onValueChange={(_event, date) => onChange(toISO(date))}
+        onDismiss={onClose}
+        style={styles.iosSpinner}
+      />
+      <View style={styles.iosPickerInset}>
+        <Button onPress={() => { onChange(toISO(selected)); onClose(); }}>Done</Button>
+      </View>
     </View>
   );
 }
@@ -265,5 +287,7 @@ const styles = StyleSheet.create({
   progress: { height: 3, flexDirection: "row", gap: 3, backgroundColor: colors.line },
   progressBar: { flex: 1, backgroundColor: "transparent" },
   progressOn: { backgroundColor: colors.forest },
-  iosPicker: { backgroundColor: colors.white, borderRadius: radius.md, padding: space[3], gap: space[2] },
+  iosPicker: { backgroundColor: colors.white, borderRadius: radius.md, paddingVertical: space[3], gap: space[2] },
+  iosPickerInset: { paddingHorizontal: space[3] },
+  iosSpinner: { width: "100%", height: 216 },
 });
